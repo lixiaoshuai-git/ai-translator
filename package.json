@@ -1,36 +1,40 @@
 {
   "name": "ai-translator",
-  "version": "1.0.0",
-  "description": "本地ai翻译助手,支持文本和截图翻译,基于大模型api调用和electron构建",
+  "version": "1.1.0",
+  "description": "基于 Electron 与大语言模型的桌面翻译工具：文本翻译、截图 OCR 翻译、单词/题目/段落结构化展示。",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder",
+    "test": "node --test tests/translator.test.js",
+    "build": "electron-builder --win nsis zip",
     "pack": "electron-builder --dir"
   },
-  "keywords": [],
+  "keywords": [
+    "electron",
+    "translation",
+    "ocr",
+    "llm",
+    "glm"
+  ],
   "author": "苑泽宇 (Alan)",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^35.7.5",
-    "electron-builder": "^25.1.8"
+    "electron": "35.7.5",
+    "electron-builder": "26.18.1"
   },
   "dependencies": {
-    "app-builder-bin": "^4.2.0",
-    "axios": "^1.7.0",
-    "builder-util": "^26.8.1"
+    "axios": "^1.7.0"
   },
   "build": {
     "appId": "com.aitranslator.app",
     "productName": "AI翻译助手",
     "directories": {
-      "output": "../release"
+      "output": "release"
     },
     "files": [
       "src/**/*",
       "renderer/**/*",
       "assets/**/*",
-      "node_modules/**/*",
       "package.json"
     ],
     "win": {
@@ -42,22 +46,21 @@
           ]
         },
         {
-          "target": "portable",
+          "target": "zip",
           "arch": [
             "x64"
           ]
         }
       ],
-      "icon": "assets/icon.png"
+      "icon": "assets/icon-hq.ico",
+      "artifactName": "ai-translator-${version}-win-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "AI翻译助手"
-    },
-    "portable": {
-      "artifactName": "AI翻译助手-便携版.exe"
+      "shortcutName": "AI翻译助手",
+      "artifactName": "ai-translator-${version}-setup-x64.exe"
     }
   }
 }
