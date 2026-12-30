@@ -730,7 +730,7 @@
           <div class="form-row">
             <label class="form-label">API Key</label>
             <input class="form-input" type="password" id="api-key" placeholder="sk-..." autocomplete="off">
-            <span class="form-hint">默认内置测试 Key，生产环境请替换为真实 Key</span>
+            <span class="form-hint">API Key 仅保存在本机用户目录（config.json），翻译请求直连你配置的服务商</span>
           </div>
 
           <div class="form-row">
@@ -742,7 +742,7 @@
           <div class="form-row">
             <label class="form-label">截图翻译模型 <span style="color:var(--accent);font-size:11px;">(需支持图片识别)</span></label>
             <input class="form-input" type="text" id="vision-model" placeholder="gpt-4o">
-            <span class="form-hint">截图翻译专用的视觉模型，如 glm-4v-flash、qwen-vl-plus、gpt-4o</span>
+            <span class="form-hint" id="vision-hint">截图翻译专用的视觉模型，如 glm-4v-flash、qwen-vl-plus、gpt-4o</span>
           </div>
         </div>
 
@@ -810,10 +810,12 @@
 
 <div id="toast"></div>
 
+<script src="./render-result.js"></script>
 <script>
 let config = {};
 let history = JSON.parse(localStorage.getItem('translate-history') || '[]');
 let isTranslating = false;
+let lastResultText = '';
 let isRecordingShortcut = false;
 
 // ── 初始化 ──
@@ -841,7 +843,7 @@ const PRESETS = {
   deepseek: {
     url: 'https://api.deepseek.com/v1/chat/completions',
     model: 'deepseek-chat',
-    vision: 'deepseek-chat'
+    vision: ''
   },
   qwen: {
     url: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
@@ -860,8 +862,25 @@ function applyPreset(name) {
   if (!p) return;
   document.getElementById('api-url').value = p.url;
   document.getElementById('api-model').value = p.model;
-  document.getElementById('vision-model').value = p.vision;
+  document.getElementById('vision-model').value = p.vision || '';
+  updateVisionHint();
 }
+
+function updateVisionHint() {
+  const hint = document.getElementById('vision-hint');
+  const url = document.getElementById('api-url').value.trim();
+  const v = document.getElementById('vision-model').value.trim();
+  if (url === PRESETS.deepseek.url && (!v || v === 'deepseek-chat')) {
+    hint.textContent = '注意：DeepSeek 文本模型不支持图片输入，截图翻译请单独填写视觉模型（如 glm-4v-flash、qwen-vl-plus）。';
+    hint.style.color = 'var(--warning)';
+  } else {
+    hint.textContent = '截图翻译专用的视觉模型，如 glm-4v-flash、qwen-vl-plus、gpt-4o';
+    hint.style.color = '';
+  }
+}
+
+document.getElementById('vision-model').addEventListener('input', updateVisionHint);
+document.getElementById('api-url').addEventListener('input', updateVisionHint);
 
 function detectPreset() {
   const url = document.getElementById('api-url').value.trim();
@@ -889,6 +908,7 @@ function applyConfig() {
   document.getElementById('shortcut-display').textContent = config.shortcut || 'Ctrl+Shift+S';
   document.getElementById('copy-to-clipboard').checked = !!config.copyToClipboard;
   detectPreset();
+  updateVisionHint();
 }
 
 // ── 页面切换 ──
@@ -930,30 +950,46 @@ async function doTranslate() {
   const sourceLang = document.getElementById('source-lang').value;
   const targetLang = document.getElementById('target-lang').value;
 
-  const res = await window.electronAPI.translateText({ text, sourceLang, targetLang });
-
-  btn.disabled = false;
-  icon.textContent = '🌐';
-  txtEl.textContent = '翻译';
-  isTranslating = false;
-
-  if (res.success) {
-    resultEl.textContent = res.result;
-    resultEl.classList.add('fade-in');
-    saveHistory(text, res.result, sourceLang, targetLang);
-    hideError();
-  } else {
+  try {
+    const res = await window.electronAPI.translateText({ text, sourceLang, targetLang });
+    if (res.success) {
+      lastResultText = window.ResultRenderer.render(resultEl, res);
+      saveHistory(text, res, sourceLang, targetLang);
+      hideError();
+    } else {
+      lastResultText = '';
+      resultEl.innerHTML = '<span class="result-placeholder">翻译失败，请检查设置</span>';
+      showError(res.error || '翻译失败');
+    }
+  } catch (err) {
+    lastResultText = '';
     resultEl.innerHTML = '<span class="result-placeholder">翻译失败，请检查设置</span>';
-    showError(res.error || '翻译失败');
+    showError((err && err.message) || '翻译请求异常');
+  } finally {
+    btn.disabled = false;
+    icon.textContent = '🌐';
+    txtEl.textContent = '翻译';
+    isTranslating = false;
   }
 }
 
 // ── 历史 ──
-function saveHistory(src, tgt, srcLang, tgtLang) {
-  history.unshift({ src, tgt, srcLang, tgtLang, time: Date.now() });
+function saveHistory(src, res, srcLang, targetLang) {
+  history.unshift({ src, res, srcLang, targetLang, time: Date.now() });
   if (history.length > 100) history = history.slice(0, 100);
   localStorage.setItem('translate-history', JSON.stringify(history));
   renderHistory();
+}
+
+function historyPreview(h) {
+  if (h.res) {
+    const r = h.res;
+    const ex = r.extra || {};
+    if (r.type === 'word') return ex.zhDef || r.translation || h.src;
+    if (r.type === 'question') return ex.answer || r.translation || h.src;
+    return r.translation || h.src;
+  }
+  return h.tgt || '';
 }
 
 function renderHistory() {
@@ -964,9 +1000,9 @@ function renderHistory() {
   }
   container.innerHTML = history.map((h, i) => `
     <div class="history-item fade-in" onclick="loadHistory(${i})">
-      <div class="history-src">${escHtml(h.src)}</div>
-      <div class="history-tgt">${escHtml(h.tgt)}</div>
-      <div class="history-meta">${h.srcLang} → ${h.tgtLang} · ${formatTime(h.time)}</div>
+      <div class="history-src">${escHtml(String(h.src || ''))}</div>
+      <div class="history-tgt">${escHtml(String(historyPreview(h)))}</div>
+      <div class="history-meta">${escHtml(String(h.srcLang || 'auto'))} → ${escHtml(String(h.targetLang || h.tgtLang || 'zh'))} · ${formatTime(h.time)}</div>
     </div>
   `).join('');
 }
@@ -974,11 +1010,13 @@ function renderHistory() {
 function loadHistory(i) {
   const h = history[i];
   if (!h) return;
-  document.getElementById('input-text').value = h.src;
-  document.getElementById('result-text').textContent = h.tgt;
-  document.getElementById('source-lang').value = h.srcLang;
-  document.getElementById('target-lang').value = h.tgtLang;
+  document.getElementById('input-text').value = h.src || '';
+  document.getElementById('source-lang').value = h.srcLang || 'auto';
+  document.getElementById('target-lang').value = h.targetLang || h.tgtLang || 'zh';
+  const payload = h.res || { type: 'text', source: h.src || '', translation: h.tgt || '' };
+  lastResultText = window.ResultRenderer.render(document.getElementById('result-text'), payload);
   updateCharCount();
+  hideError();
   switchPage('translate');
 }
 
@@ -988,7 +1026,7 @@ function formatTime(ts) {
 }
 
 function escHtml(s) {
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
 // ── 快捷键录制 ──
@@ -1099,9 +1137,10 @@ document.getElementById('swap-lang').addEventListener('click', () => {
   // 互换文本
   const inputEl = document.getElementById('input-text');
   const resultEl = document.getElementById('result-text');
-  if (resultEl.textContent && !resultEl.querySelector('.result-placeholder')) {
+  if (lastResultText) {
     const tmp2 = inputEl.value;
-    inputEl.value = resultEl.textContent;
+    inputEl.value = lastResultText;
+    lastResultText = tmp2;
     resultEl.textContent = tmp2;
     updateCharCount();
   }
@@ -1117,6 +1156,7 @@ document.getElementById('paste-btn').addEventListener('click', async () => {
 
 document.getElementById('clear-input-btn').addEventListener('click', () => {
   document.getElementById('input-text').value = '';
+  lastResultText = '';
   document.getElementById('result-text').innerHTML = '<span class="result-placeholder">翻译结果将显示在这里...</span>';
   updateCharCount();
   hideError();
@@ -1125,7 +1165,7 @@ document.getElementById('clear-input-btn').addEventListener('click', () => {
 document.getElementById('copy-result-btn').addEventListener('click', () => {
   const resultEl = document.getElementById('result-text');
   if (!resultEl.querySelector('.result-placeholder')) {
-    window.electronAPI.copyText(resultEl.textContent);
+    window.electronAPI.copyText(lastResultText || resultEl.textContent);
     const btn = document.getElementById('copy-result-btn');
     btn.classList.add('copied');
     btn.textContent = '✓';
@@ -1137,17 +1177,14 @@ document.getElementById('copy-result-btn').addEventListener('click', () => {
 document.getElementById('speak-btn').addEventListener('click', () => {
   const resultEl = document.getElementById('result-text');
   if (!resultEl.querySelector('.result-placeholder')) {
-    const utter = new SpeechSynthesisUtterance(resultEl.textContent);
+    const utter = new SpeechSynthesisUtterance(lastResultText || resultEl.textContent);
     utter.lang = document.getElementById('target-lang').value === 'zh' ? 'zh-CN' : 'en-US';
     speechSynthesis.speak(utter);
   }
 });
 
 document.getElementById('nav-screenshot').addEventListener('click', () => {
-  // 触发截图
-  window.location.href = '#'; // prevent focus loss
-  // 通过主进程快捷键逻辑处理
-  showToast('请使用快捷键 ' + (config.shortcut || 'Ctrl+Shift+S') + ' 触发截图翻译');
+  window.electronAPI.triggerScreenshot();
 });
 
 document.getElementById('clear-history-btn').addEventListener('click', () => {
